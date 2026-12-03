@@ -63,7 +63,7 @@ const $=i=>document.getElementById(i);
 const pad=n=>String(n).padStart(2,'0');
 const hms=ms=>{const q=Math.floor(ms/1000);return pad(Math.floor(q/3600))+':'+pad(Math.floor(q%3600/60))+':'+pad(q%60)};
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
-let OFF=0;const NOW=()=>Date.now()+OFF;
+let OFF=0;const NOW=()=>Math.round(Date.now()+OFF);
 const save=()=>{cache();push()};
 function cache(){try{localStorage.setItem(KEY,JSON.stringify(S));if(S.auth)localStorage.setItem(KEY+'_on',S.auth.on?'1':'')}catch(e){}}
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
@@ -233,11 +233,11 @@ function push(){
 async function flush(){
  if(sending||!Object.keys(outbox).length)return;
  sending=true;inflight=outbox;outbox={};let ok=false;
- try{const r=await fetch(BASE+'.json',{method:'PATCH',body:JSON.stringify(inflight)});if(!r.ok)throw 0;ok=true}
+ try{const r=await fetch(BASE+'.json',{method:'PATCH',body:JSON.stringify(inflight)});if(!r.ok)throw 0;ok=true;if(es&&es.readyState===1)setSt('live')}
  catch(e){for(const k in inflight)if(!(k in outbox))outbox[k]=inflight[k];setSt('off');setTimeout(flush,3000)}
  inflight={};sending=false;
  if(ok&&Object.keys(outbox).length)flush()}
-async function syncClock(){try{const a=Date.now(),r=await fetch(BASE+'/meta/clock.json',{method:'PUT',body:JSON.stringify({'.sv':'timestamp'})}),v=await r.json(),b=Date.now();if(typeof v==='number')OFF=v-(a+b)/2}catch(e){}}
+async function syncClock(){try{const a=Date.now(),r=await fetch(BASE+'/meta/clock.json',{method:'PUT',body:JSON.stringify({'.sv':'timestamp'})}),v=await r.json(),b=Date.now();if(typeof v==='number')OFF=Math.round(v-(a+b)/2)}catch(e){}}
 function connect(){
  if(es)es.close();
  es=new EventSource(BASE+'.json');
