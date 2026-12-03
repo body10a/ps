@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>إدارة أجهزة المحل</title>
+<style>
+:root{--bg:#f3f4f8;--card:#fff;--tx:#14171f;--mut:#667085;--ac:#2f6bff;--ok:#16874a;--bad:#d6393b;--line:#dde1ea;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0d1017;--card:#171c28;--tx:#eef1f7;--mut:#8f98ab;--ac:#5b8cff;--ok:#2fbf6b;--bad:#ff5b5b;--line:#262e3f;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0d1017;--card:#171c28;--tx:#eef1f7;--mut:#8f98ab;--ac:#5b8cff;--ok:#2fbf6b;--bad:#ff5b5b;--line:#262e3f;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.5 Tahoma,"Segoe UI",system-ui,sans-serif}
+.wrap{max-width:1040px;margin:0 auto;padding:14px}
+.grid{display:grid;grid-template-columns:1fr;gap:12px}
+.grid>.card{margin:0}
+@media (min-width:760px){.grid{grid-template-columns:1fr 1fr}}
+h1{font-size:20px;margin:6px 0 12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.row{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:8px}
+.mut{color:var(--mut);font-size:13px}
+input,select{flex:1;min-width:0;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--tx);font:inherit}
+.rt input{flex:0 0 96px}
+.btn{border:0;border-radius:10px;padding:10px 14px;font:inherit;font-size:15px;background:var(--ac);color:#fff;cursor:pointer}
+.ghost{background:transparent;color:var(--ac);border:1px solid var(--line)}
+.bad{background:var(--bad)}
+.ok{background:var(--ok)}
+.btn:disabled{opacity:.45}
+.tag{font-size:12px;padding:3px 8px;border-radius:8px;background:var(--line)}
+.timer{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums;direction:ltr}
+.late{color:var(--bad)}
+.soon{color:#e0a100}
+.tot{font-size:18px;font-weight:700;margin-top:8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>إدارة أجهزة المحل</h1>
+<div id="app"></div>
+</div>
+<script>
+const KEY='ps_sessions_v1',MAX=10;
+let S;try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+if(!S||!Array.isArray(S.devices))S={devices:[],hist:[]};
+if(!Array.isArray(S.hist))S.hist=[];
+if(!Array.isArray(S.days))S.days=[];
+S.devices.forEach(d=>{if(d.d3==null)d.d3=0});
+if(!S.warn)S.warn=5;
+if(!Array.isArray(S.exp))S.exp=[];
+if(!Array.isArray(S.items))S.items=[];
+const UI={panel:null,del:null,end:null,endAt:0,close:false,tab:'main',msgs:[],err:'',reset:false,month:''};
+let AC=null;
+const $=i=>document.getElementById(i);
+const pad=n=>String(n).padStart(2,'0');
+const hms=ms=>{const q=Math.floor(ms/1000);return pad(Math.floor(q/3600))+':'+pad(Math.floor(q%3600/60))+':'+pad(q%60)};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const billedMs=(s,t)=>{const el=Math.max(0,t-s.start);return s.fixed?Math.min(el,s.booked):el};
+const timeCost=(s,t)=>Math.round(s.rate*billedMs(s,t)/3600000);
+const ordSum=s=>s.orders.reduce((a,o)=>a+o.p*(o.q||1),0);
+const ordCost=s=>s.orders.reduce((a,o)=>a+(o.c||0)*(o.q||1),0);
+const inM=(t,mo)=>{const d=new Date(t);return d.getFullYear()+'-'+pad(d.getMonth()+1)===mo};
+const totalOf=(s,t)=>timeCost(s,t)+ordSum(s);
+const ML=m=>m==4?'رباعي':m==3?'ثلاثي':'ثنائي';
+const fdt=at=>{const d=new Date(at);return pad(d.getDate())+'/'+pad(d.getMonth()+1)+' '+pad(d.getHours())+':'+pad(d.getMinutes())};
+function unlock(){try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();AC.resume&&AC.resume()}catch(e){}}
+function beep(){try{const o=AC.createOscillator(),g=AC.createGain();o.connect(g);g.connect(AC.destination);o.frequency.value=880;g.gain.value=.25;o.start();o.stop(AC.currentTime+.8)}catch(e){}try{navigator.vibrate&&navigator.vibrate([400,200,400])}catch(e){}}
+const panelHTML=(id,ty)=>`<div class="row"><select id="m-${id}"><option value="2">ثنائي (2 لاعبين)</option>${ty==='PS5'?'<option value="3">ثلاثي (3 لاعبين)</option>':''}<option value="4">رباعي (4 لاعبين)</option></select><select id="k-${id}"><option value="open">وقت مفتوح</option><option value="fixed">مدة محددة</option></select></div><div class="row"><input id="x-${id}" type="number" inputmode="numeric" value="60" placeholder="المدة بالدقايق"><button class="btn" data-a="start" data-id="${id}">ابدأ</button><button class="btn ghost" data-a="panel" data-id="${id}">إلغاء</button></div>`;
+function card(d,t){
+ const s=d.s,id=d.id;
+ let h=`<div class="card"><div class="row"><b>${esc(d.name)}</b><span class="tag">${d.type}</span>`;
+ if(!s){
+  h+=`<span class="mut">متاح</span></div>`;
+  h+=UI.panel===id?panelHTML(id,d.type):`<div class="row"><button class="btn" data-a="panel" data-id="${id}">بدء جلسة</button></div>`;
+ }else{
+  const fx=s.fixed,rem=fx?s.booked-(t-s.start):0;
+  h+=`<span class="tag">${ML(s.mode)}</span></div>`;
+  if(UI.end===id){
+   const e=UI.endAt;
+   h+=`<div class="row"><span class="mut">مدة الحساب</span><b>${hms(billedMs(s,e))}</b></div><div class="row"><span class="mut">الوقت (${s.rate} ج/ساعة)</span><b>${timeCost(s,e)} ج</b></div><div class="row"><span class="mut">الطلبات (${s.orders.length})</span><b>${ordSum(s)} ج</b></div><div class="tot">الإجمالي ${totalOf(s,e)} جنيه</div><div class="row"><button class="btn ok" data-a="confirm" data-id="${id}">تأكيد وحفظ الحساب</button><button class="btn ghost" data-a="cancelEnd" data-id="${id}">رجوع</button></div>`;
+  }else{
+   h+=`<div class="row"><span class="mut">${fx?'متبقي':'مدة اللعب'}</span><span class="timer${fx&&rem<=0?' late':''}" data-t="${id}">${hms(fx?Math.max(0,rem):t-s.start)}</span></div>`;
+   if(fx&&rem<=0)h+=`<div class="mut late">انتهى الوقت، زوّد الوقت أو أنهي الجلسة</div>`;
+   h+=`<div class="mut">سعر الساعة ${s.rate} ج</div><div class="tot">الإجمالي <span data-m="tot-${id}">${totalOf(s,t)}</span> جنيه <span class="mut">(الوقت <span data-m="tc-${id}">${timeCost(s,t)}</span> + الطلبات ${ordSum(s)})</span></div>`;
+   s.orders.forEach((o,i)=>{h+=`<div class="row mut"><span>${esc(o.n)}${(o.q||1)>1?` × ${o.q}`:''}</span><span>${o.p*(o.q||1)} ج <button class="btn ghost" style="padding:2px 9px" data-a="rmo" data-id="${id}" data-i="${i}">×</button></span></div>`});
+   h+=qtyRow(id)+catChips(id);h+=`<div class="row"><input id="on-${id}" placeholder="الصنف (اختياري)"><input id="op-${id}" type="number" inputmode="decimal" placeholder="السعر" style="flex:0 0 90px"><input id="oc-${id}" type="number" inputmode="decimal" placeholder="تكلفة" style="flex:0 0 90px"><button class="btn ok" data-a="addo" data-id="${id}">إضافة</button></div><div class="row">${fx?`<button class="btn ghost" data-a="ext" data-id="${id}">تمديد 30 دقيقة</button>`:'<span></span>'}<button class="btn bad" data-a="end" data-id="${id}">إنهاء الجلسة</button></div>`;
+  }
+ }
+ return h+'</div>';
+}
+async function hx(s){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
+async function doLogin(){const u=$('lu').value.trim(),p=$('lp').value;if(u===S.auth.user&&await hx(p)===S.auth.hash){S.auth.on=true;UI.err='';save()}else UI.err='اسم المستخدم أو كلمة السر غلط';render()}
+async function saveAuth(){const u=$('au').value.trim(),p=$('ap').value;if(!u||!p){UI.err='لازم تكتب اسم المستخدم وكلمة السر';render();return}S.auth={user:u,hash:await hx(p),on:true};UI.err='';save();render()}
+function lockHTML(){return `<div class="card"><div class="row"><b>تسجيل الدخول</b></div><div class="row"><input id="lu" placeholder="اسم المستخدم" autocomplete="username"><input id="lp" type="password" placeholder="كلمة السر" autocomplete="current-password"></div>${UI.err?`<div class="mut late">${UI.err}</div>`:''}<div class="row"><button class="btn" style="width:100%" data-a="login">دخول</button></div></div>`}
+function authCard(){const u=S.auth?S.auth.user:'';return `<div class="card"><div class="row"><b>حساب الدخول</b>${S.auth?'<span class="tag">مفعّل</span>':''}</div><div class="row"><input id="au" placeholder="اسم المستخدم" value="${esc(u)}" autocomplete="username"><input id="ap" type="password" placeholder="كلمة السر" autocomplete="new-password"></div>${UI.err?`<div class="mut late">${UI.err}</div>`:''}<div class="row"><button class="btn ok" data-a="saveAuth">حفظ بيانات الدخول</button>${S.auth?'<button class="btn ghost" data-a="logout">تسجيل خروج</button>':''}</div></div>`}
+function accCard(){const mo=UI.month||(new Date().getFullYear()+'-'+pad(new Date().getMonth()+1));const cd=S.days.filter(x=>inM(x.at,mo)),oh=S.hist.filter(x=>inM(x.t,mo)),ex=S.exp.filter(x=>inM(x.t,mo));const play=cd.reduce((a,x)=>a+x.play,0)+oh.reduce((a,x)=>a+(x.time??x.tot),0),ord=cd.reduce((a,x)=>a+x.ord,0)+oh.reduce((a,x)=>a+(x.ord??0),0),cost=cd.reduce((a,x)=>a+(x.oc||0),0)+oh.reduce((a,x)=>a+(x.oc||0),0),exSum=ex.reduce((a,x)=>a+x.amt,0),rev=play+ord;let h=`<div class="card"><div class="row"><b>الملخص</b><input type="month" id="mo" value="${mo}" style="flex:0 0 160px"></div><div class="row"><span class="mut">إيراد اللعب</span><b>${play} ج</b></div><div class="row"><span class="mut">إيراد الطلبات</span><b>${ord} ج</b></div><div class="row"><span class="mut">تكلفة الأصناف</span><b>${cost} ج</b></div><div class="row"><span class="mut">المصروفات</span><b>${exSum} ج</b></div><div class="tot">صافي الربح ${rev-cost-exSum} جنيه</div><div class="mut">إجمالي الإيراد ${rev} جنيه · عدد الأيام المقفولة ${cd.length}</div></div>`;h+=`<div class="card"><div class="row"><b>المصروفات</b></div><div class="row"><input id="xn" placeholder="اسم المصروف"><input id="xa" type="number" inputmode="decimal" placeholder="المبلغ" style="flex:0 0 100px"><button class="btn ok" data-a="addx">إضافة</button></div>`;ex.slice().reverse().forEach(x=>{h+=`<div class="row mut"><span>${esc(x.name)} · ${fdt(x.t)}</span><span>${x.amt} ج <button class="btn ghost" style="padding:2px 9px" data-a="delx" data-id="${x.id}">×</button></span></div>`});h+='</div>';h+=`<div class="card"><div class="row"><b>أيام الشهر</b></div>`;cd.slice().reverse().forEach(x=>{h+=`<div class="row mut"><span>${fdt(x.at)} · ${x.n} جلسة · لعب ${x.play} · طلبات ${x.ord}</span><b>${x.tot} ج</b></div>`});if(oh.length){const p=oh.reduce((a,x)=>a+(x.time??x.tot),0),o=oh.reduce((a,x)=>a+(x.ord??0),0);h+=`<div class="row"><span class="mut">اليوم المفتوح · ${oh.length} جلسة · لعب ${p} · طلبات ${o}</span><b>${p+o} ج</b></div>`}return h+'</div>'}
+function qtyRow(id){return `<div class="row"><span class="mut">الكمية</span><input id="q-${id}" type="number" inputmode="numeric" min="1" value="1" style="flex:0 0 90px"></div>`}
+function catChips(id){if(!S.items.length)return `<div class="mut">ضيف أصناف من الإعدادات عشان تظهر هنا</div>`;return `<div class="row">${S.items.map(it=>`<button class="btn ghost" data-a="pick" data-id="${id}" data-k="${it.id}">${esc(it.name)} · ${it.price} ج</button>`).join('')}</div>`}
+function itemsCard(){return `<div class="card"><div class="row"><b>الأصناف</b><span class="mut">${S.items.length} صنف</span></div><div class="row"><input id="in" placeholder="اسم الصنف"><input id="ip" type="number" inputmode="decimal" placeholder="سعر البيع" style="flex:0 0 96px"><input id="ic" type="number" inputmode="decimal" placeholder="التكلفة" style="flex:0 0 96px"><button class="btn ok" data-a="addItem">إضافة</button></div>${S.items.map(it=>`<div class="row rt"><span>${esc(it.name)}</span><span class="mut">بيع</span><input type="number" inputmode="decimal" data-it="price" data-id="${it.id}" value="${it.price}"><span class="mut">تكلفة</span><input type="number" inputmode="decimal" data-it="cost" data-id="${it.id}" value="${it.cost||0}"><button class="btn ghost" data-a="delItem" data-id="${it.id}">×</button></div>`).join('')}</div>`}
+function rstCard(){return `<div class="card"><div class="row"><b>إعادة تعيين</b></div><div class="mut">بيمسح كل الأجهزة والجلسات والسجل وحساب الدخول، والتنبيه يرجع 5 دقايق</div><div class="row"><button class="btn ${UI.reset?'bad':'ghost'}" data-a="reset">${UI.reset?'تأكيد إعادة التعيين':'إعادة تعيين كل حاجة'}</button>${UI.reset?'<button class="btn ghost" data-a="cancelReset">إلغاء</button>':''}</div></div>`}
+function cfgCard(d){const id=d.id;return `<div class="card"><div class="row"><b>${esc(d.name)}</b><span class="tag">${d.type}</span></div><div class="row rt"><span class="mut">ثنائي</span><input type="number" inputmode="decimal" data-rate="d2" data-id="${id}" value="${d.d2}">${d.type==='PS5'?`<span class="mut">ثلاثي</span><input type="number" inputmode="decimal" data-rate="d3" data-id="${id}" value="${d.d3}">`:''}<span class="mut">رباعي</span><input type="number" inputmode="decimal" data-rate="d4" data-id="${id}" value="${d.d4}"></div><div class="row"><span class="mut">${d.s?'شغال دلوقتي، مينفعش تتمسح':''}</span><button class="btn ${UI.del===id?'bad':'ghost'}" data-a="del" data-id="${id}" ${d.s?'disabled':''}>${UI.del===id?'تأكيد الحذف':'حذف الجهاز'}</button></div></div>`}
+function render(){
+ if(S.auth&&!S.auth.on){$('app').innerHTML=lockHTML();return}
+ const t=Date.now(),n=S.devices.length,full=n>=MAX;
+ let hc=`<div class="card"><div class="row"><b>إضافة جهاز</b><span class="mut">${n} من ${MAX}</span></div><div class="row"><input id="nm" placeholder="اسم الجهاز مثلاً PS5 1"><select id="tp"><option>PS5</option><option>PS4</option></select></div><div class="row rt"><span class="mut">ثنائي</span><input id="r2" type="number" inputmode="decimal" placeholder="السعر"><span id="r3l" class="mut">ثلاثي</span><input id="r3" type="number" inputmode="decimal" placeholder="السعر"><span class="mut">رباعي</span><input id="r4" type="number" inputmode="decimal" placeholder="السعر"></div><div class="row"><button class="btn" style="width:100%" data-a="add" ${full?'disabled':''}>${full?'وصلت للحد الأقصى 10 أجهزة':'إضافة الجهاز'}</button></div></div>`;let h='';
+ S.devices.forEach(d=>{h+=card(d,t);hc+=cfgCard(d)});
+ if(!n)h+=`<p class="mut" style="text-align:center">لسه مفيش أجهزة، ضيف أول جهاز من فوق</p>`;
+ 
+ const L=S.hist.slice().reverse();
+ const P=L.reduce((q,x)=>q+(x.time??x.tot),0),O=L.reduce((q,x)=>q+(x.ord??0),0),act=S.devices.filter(d=>d.s).length;
+ h+=`<div class="card"><div class="row"><b>إيراد اليوم</b><span class="tag">${L.length} جلسة</span></div><div class="row"><span class="mut">من اللعب</span><b>${P} ج</b></div><div class="row"><span class="mut">من الطلبات</span><b>${O} ج</b></div><div class="tot">الإجمالي ${P+O} جنيه</div>${act?`<div class="mut late">فيه ${act} جهاز شغال، أنهي الجلسات قبل قفل اليوم</div>`:''}${UI.close?`<div class="row"><button class="btn bad" data-a="doClose">تأكيد قفل اليوم</button><button class="btn ghost" data-a="cancelClose">إلغاء</button></div>`:`<div class="row"><button class="btn" data-a="close" ${act||!L.length?'disabled':''}>قفل اليوم</button></div>`}`;
+ L.slice(0,30).forEach(x=>{h+=`<div class="row mut"><span>${esc(x.dev)} · ${ML(x.mode)} · ${hms(x.ms)}</span><b>${x.tot} ج</b></div>`});
+ h+='</div>';h+=`<div class="card"><div class="row"><b>الأيام المقفولة</b><span class="tag">${S.days.length} يوم</span></div>`;S.days.slice().reverse().slice(0,30).forEach(x=>{h+=`<div class="row mut"><span>${fdt(x.at)} · ${x.n} جلسة · لعب ${x.play} ج · طلبات ${x.ord} ج</span><b>${x.tot} ج</b></div>`});
+ const tabs=`<div class="row"><button class="btn ${UI.tab==='main'?'':'ghost'}" data-a="tab" data-id="main">الرئيسي</button><button class="btn ${UI.tab==='acc'?'':'ghost'}" data-a="tab" data-id="acc">المحاسبة</button><button class="btn ${UI.tab==='set'?'':'ghost'}" data-a="tab" data-id="set">الإعدادات</button></div>`;
+const msgs=UI.msgs.map((m,i)=>`<div class="card" style="border-color:#e0a100"><div class="row"><span>${esc(m)}</span><button class="btn ghost" data-a="msgx" data-i="${i}">×</button></div></div>`).join('');
+const wc=`<div class="card"><div class="row"><b>التنبيه</b></div><div class="row"><span class="mut">ينبهني قبل انتهاء المدة بكام دقيقة</span><input id="wm" type="number" inputmode="numeric" value="${S.warn}" style="flex:0 0 90px"></div></div>`;
+const ac=authCard();
+$('app').innerHTML=msgs+tabs+'<div class="grid">'+(UI.tab==='set'?ac+wc+hc+itemsCard()+rstCard():UI.tab==='acc'?accCard():h+'</div>')+'</div>';
+}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('[data-a]');if(!b)return;
+ const a=b.dataset.a,id=b.dataset.id,t=Date.now(),d=S.devices.find(x=>x.id===id);
+ if(a==='add'){const nm=$('nm').value.trim();if(!nm||S.devices.length>=MAX)return;S.devices.push({id:uid(),name:nm,type:$('tp').value,d2:+$('r2').value||0,d3:$('tp').value==='PS5'?+$('r3').value||0:0,d4:+$('r4').value||0,s:null});save()}
+ else if(a==='tab'){UI.tab=b.dataset.id;UI.err='';UI.reset=false}
+ else if(a==='reset'){if(UI.reset){S={devices:[],hist:[],days:[],exp:[],items:[],warn:5,auth:null};UI.reset=false;UI.msgs=[];UI.panel=null;UI.del=null;UI.end=null;UI.close=false;UI.err='';save()}else UI.reset=true}
+ else if(a==='cancelReset'){UI.reset=false}
+ else if(a==='addx'){const nm=$('xn').value.trim(),am=+$('xa').value;if(nm&&am>0){S.exp.push({id:uid(),t:t,name:nm,amt:am});save()}}
+ else if(a==='delx'){S.exp=S.exp.filter(x=>x.id!==b.dataset.id);save()}
+ else if(a==='addItem'){const nm=$('in').value.trim(),pr=+$('ip').value;if(nm&&pr>0){S.items.push({id:uid(),name:nm,price:pr,cost:+$('ic').value||0});save()}}
+ else if(a==='delItem'){S.items=S.items.filter(x=>x.id!==b.dataset.id);save()}
+ else if(a==='login'){doLogin();return}
+ else if(a==='saveAuth'){saveAuth();return}
+ else if(a==='logout'){S.auth.on=false;save()}
+ else if(a==='msgx'){UI.msgs.splice(+b.dataset.i,1)}
+ else if(a==='close'){UI.close=true}
+ else if(a==='cancelClose'){UI.close=false}
+ else if(a==='doClose'){if(!S.devices.some(x=>x.s)&&S.hist.length){const p=S.hist.reduce((q,x)=>q+(x.time??x.tot),0),o=S.hist.reduce((q,x)=>q+(x.ord??0),0);S.days.push({at:t,n:S.hist.length,play:p,ord:o,oc:S.hist.reduce((q,x)=>q+(x.oc||0),0),tot:p+o});S.hist=[];save()}UI.close=false}
+ else if(!d)return;
+ else if(a==='panel'){UI.panel=UI.panel===id?null:id;UI.del=null}
+ else if(a==='del'){if(UI.del===id){S.devices=S.devices.filter(x=>x.id!==id);UI.del=null;save()}else UI.del=id}
+ else if(a==='start'){unlock();const m=+$('m-'+id).value;d.s={start:t,mode:m,rate:m===4?d.d4:m===3?d.d3:d.d2,fixed:$('k-'+id).value==='fixed',booked:Math.max(1,+$('x-'+id).value||60)*60000,orders:[],alerted:false};UI.panel=null;save()}
+ else if(a==='addo'){const p=+$('op-'+id).value;if(p>0){d.s.orders.push({c:+$('oc-'+id).value||0,q:Math.max(1,+$('q-'+id).value||1),n:$('on-'+id).value.trim()||'طلب',p});save()}}
+ else if(a==='rmo'){d.s.orders.splice(+b.dataset.i,1);save()}
+ else if(a==='pick'){const it=S.items.find(x=>x.id===b.dataset.k);if(it&&d.s){d.s.orders.push({n:it.name,p:it.price,c:it.cost||0,q:Math.max(1,+$('q-'+id).value||1)});save()}}
+ else if(a==='ext'){d.s.booked+=1800000;d.s.alerted=false;d.s.warned=false;save()}
+ else if(a==='end'){UI.end=id;UI.endAt=t}
+ else if(a==='cancelEnd'){UI.end=null}
+ else if(a==='confirm'){const s=d.s,at=UI.endAt;S.hist.push({t:at,dev:d.name,mode:s.mode,ms:billedMs(s,at),time:timeCost(s,at),ord:ordSum(s),oc:ordCost(s),tot:totalOf(s,at)});d.s=null;UI.end=null;save()}
+ render();
+});
+document.addEventListener('change',e=>{if(e.target.id==='wm'){S.warn=Math.max(1,+e.target.value||5);save()}if(e.target.id==='mo'){UI.month=e.target.value;render()}if(e.target.id==='tp'){const f=e.target.value==='PS5';$('r3l').hidden=$('r3').hidden=!f}});
+document.addEventListener('change',e=>{if(e.target.dataset.it){const it=S.items.find(x=>x.id===e.target.dataset.id);if(it){it[e.target.dataset.it]=+e.target.value||0;save()}}});
+document.addEventListener('change',e=>{const k=e.target.dataset.rate;if(!k)return;const d=S.devices.find(x=>x.id===e.target.dataset.id);if(d){d[k]=+e.target.value||0;save()}});
+function tick(){
+ const t=Date.now();let fire=false;
+ S.devices.forEach(d=>{const s=d.s;if(!s)return;const left=s.fixed?s.booked-(t-s.start):t-s.start;
+  if(s.fixed){const wm=(S.warn||5)*60000;if(left<=wm&&!s.warned){s.warned=true;fire=true;save();if(left>0)UI.msgs.push('تنبيه: '+d.name+' باقي '+Math.ceil(left/60000)+' دقيقة على انتهاء الوقت')}if(left<=0&&!s.alerted){s.alerted=true;fire=true;save();UI.msgs.push('انتهى وقت '+d.name)}}
+  const x=document.querySelector(`[data-t="${d.id}"]`);
+  if(x){x.textContent=hms(Math.max(0,left));x.classList.toggle('late',s.fixed&&left<=0);x.classList.toggle('soon',s.fixed&&left>0&&left<=(S.warn||5)*60000)}
+  const c=document.querySelector(`[data-m="tc-${d.id}"]`);if(c)c.textContent=timeCost(s,t);
+  const m=document.querySelector(`[data-m="tot-${d.id}"]`);if(m)m.textContent=totalOf(s,t);
+ });
+ if(fire){beep();render()}
+}
+render();
+setInterval(tick,1000);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)save();else tick()});
+window.addEventListener('pagehide',save);
+document.addEventListener('keydown',e=>{if(e.key!=='Enter')return;const i=e.target.id||'';if(i==='lp'){doLogin();return}const m=i.match(/^(on|op|x)-(.+)$/);if(m){const b=document.querySelector(`[data-a="${m[1]==='x'?'start':'addo'}"][data-id="${m[2]}"]`);if(b)b.click()}});
+</script>
+</body>
+</html>
