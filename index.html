@@ -30,21 +30,30 @@ input,select{flex:1;min-width:0;padding:10px;border-radius:10px;border:1px solid
 .timer{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums;direction:ltr}
 .late{color:var(--bad)}
 .soon{color:#e0a100}
-.tot{font-size:18px;font-weight:700;margin-top:8px}
+.on{background:var(--ok);color:#fff}.off{background:var(--bad);color:#fff}.tot{font-size:18px;font-weight:700;margin-top:8px}
 </style>
 </head>
 <body>
 <div class="wrap">
-<h1>إدارة أجهزة المحل</h1>
+<h1>إدارة أجهزة المحل <span id="st" class="tag"></span></h1>
 <div id="app"></div>
 </div>
 <script>
+// ===== إعداد المزامنة (املاهم من Firebase، الخطوات في README) =====
+const DB_URL='https://psbb-639dd-default-rtdb.firebaseio.com';   // مثال: https://اسم-المشروع-default-rtdb.firebaseio.com
+const SHOP='akvldy11kmrb6v5iomx1';     // كلمة سرية طويلة وعشوائية (حروف وأرقام بس) مميزة للمحل بتاعك
+// ==================================================================
 const KEY='ps_sessions_v1',MAX=10;
+const ON=!!(DB_URL&&SHOP),BASE=ON?DB_URL.replace(/\/$/,'')+'/shops/'+SHOP:'';
+const pad2=n=>String(n).padStart(2,'0');
 let S;try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
 if(!S||!Array.isArray(S.devices))S={devices:[],hist:[]};
 if(!Array.isArray(S.hist))S.hist=[];
 if(!Array.isArray(S.days))S.days=[];
-S.devices.forEach(d=>{if(d.d3==null)d.d3=0});
+S.devices.forEach(d=>{if(d.d3==null)d.d3=0;if(d.s&&Array.isArray(d.s.orders))d.s.orders.forEach((o,i)=>{if(!o.id)o.id='a'+pad2(i)})});
+S.hist.forEach((x,i)=>{if(!x.id)x.id='h'+(x.t||0).toString(36)+'_'+i});
+S.days.forEach((x,i)=>{if(!x.id)x.id='d'+(x.at||0).toString(36)+'_'+i});
+if(S.auth&&S.auth.on)try{localStorage.setItem(KEY+'_on','1')}catch(e){}
 if(!S.warn)S.warn=5;
 if(!Array.isArray(S.exp))S.exp=[];
 if(!Array.isArray(S.items))S.items=[];
@@ -54,7 +63,9 @@ const $=i=>document.getElementById(i);
 const pad=n=>String(n).padStart(2,'0');
 const hms=ms=>{const q=Math.floor(ms/1000);return pad(Math.floor(q/3600))+':'+pad(Math.floor(q%3600/60))+':'+pad(q%60)};
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
-const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+let OFF=0;const NOW=()=>Date.now()+OFF;
+const save=()=>{cache();push()};
+function cache(){try{localStorage.setItem(KEY,JSON.stringify(S));if(S.auth)localStorage.setItem(KEY+'_on',S.auth.on?'1':'')}catch(e){}}
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 const billedMs=(s,t)=>{const el=Math.max(0,t-s.start);return s.fixed?Math.min(el,s.booked):el};
 const timeCost=(s,t)=>Math.round(s.rate*billedMs(s,t)/3600000);
@@ -101,8 +112,9 @@ function itemsCard(){return `<div class="card"><div class="row"><b>الأصنا�
 function rstCard(){return `<div class="card"><div class="row"><b>إعادة تعيين</b></div><div class="mut">بيمسح كل الأجهزة والجلسات والسجل وحساب الدخول، والتنبيه يرجع 5 دقايق</div><div class="row"><button class="btn ${UI.reset?'bad':'ghost'}" data-a="reset">${UI.reset?'تأكيد إعادة التعيين':'إعادة تعيين كل حاجة'}</button>${UI.reset?'<button class="btn ghost" data-a="cancelReset">إلغاء</button>':''}</div></div>`}
 function cfgCard(d){const id=d.id;return `<div class="card"><div class="row"><b>${esc(d.name)}</b><span class="tag">${d.type}</span></div><div class="row rt"><span class="mut">ثنائي</span><input type="number" inputmode="decimal" data-rate="d2" data-id="${id}" value="${d.d2}">${d.type==='PS5'?`<span class="mut">ثلاثي</span><input type="number" inputmode="decimal" data-rate="d3" data-id="${id}" value="${d.d3}">`:''}<span class="mut">رباعي</span><input type="number" inputmode="decimal" data-rate="d4" data-id="${id}" value="${d.d4}"></div><div class="row"><span class="mut">${d.s?'شغال دلوقتي، مينفعش تتمسح':''}</span><button class="btn ${UI.del===id?'bad':'ghost'}" data-a="del" data-id="${id}" ${d.s?'disabled':''}>${UI.del===id?'تأكيد الحذف':'حذف الجهاز'}</button></div></div>`}
 function render(){
+ if(ON&&!ready){$('app').innerHTML='<div class="card mut">جاري الاتصال بالسيرفر...</div>';return}
  if(S.auth&&!S.auth.on){$('app').innerHTML=lockHTML();return}
- const t=Date.now(),n=S.devices.length,full=n>=MAX;
+ const t=NOW(),n=S.devices.length,full=n>=MAX;
  let hc=`<div class="card"><div class="row"><b>إضافة جهاز</b><span class="mut">${n} من ${MAX}</span></div><div class="row"><input id="nm" placeholder="اسم الجهاز مثلاً PS5 1"><select id="tp"><option>PS5</option><option>PS4</option></select></div><div class="row rt"><span class="mut">ثنائي</span><input id="r2" type="number" inputmode="decimal" placeholder="السعر"><span id="r3l" class="mut">ثلاثي</span><input id="r3" type="number" inputmode="decimal" placeholder="السعر"><span class="mut">رباعي</span><input id="r4" type="number" inputmode="decimal" placeholder="السعر"></div><div class="row"><button class="btn" style="width:100%" data-a="add" ${full?'disabled':''}>${full?'وصلت للحد الأقصى 10 أجهزة':'إضافة الجهاز'}</button></div></div>`;let h='';
  S.devices.forEach(d=>{h+=card(d,t);hc+=cfgCard(d)});
  if(!n)h+=`<p class="mut" style="text-align:center">لسه مفيش أجهزة، ضيف أول جهاز من فوق</p>`;
@@ -120,7 +132,7 @@ $('app').innerHTML=msgs+tabs+'<div class="grid">'+(UI.tab==='set'?ac+wc+hc+items
 }
 document.addEventListener('click',e=>{
  const b=e.target.closest('[data-a]');if(!b)return;
- const a=b.dataset.a,id=b.dataset.id,t=Date.now(),d=S.devices.find(x=>x.id===id);
+ const a=b.dataset.a,id=b.dataset.id,t=NOW(),d=S.devices.find(x=>x.id===id);
  if(a==='add'){const nm=$('nm').value.trim();if(!nm||S.devices.length>=MAX)return;S.devices.push({id:uid(),name:nm,type:$('tp').value,d2:+$('r2').value||0,d3:$('tp').value==='PS5'?+$('r3').value||0:0,d4:+$('r4').value||0,s:null});save()}
  else if(a==='tab'){UI.tab=b.dataset.id;UI.err='';UI.reset=false}
  else if(a==='reset'){if(UI.reset){S={devices:[],hist:[],days:[],exp:[],items:[],warn:5,auth:null};UI.reset=false;UI.msgs=[];UI.panel=null;UI.del=null;UI.end=null;UI.close=false;UI.err='';save()}else UI.reset=true}
@@ -135,27 +147,31 @@ document.addEventListener('click',e=>{
  else if(a==='msgx'){UI.msgs.splice(+b.dataset.i,1)}
  else if(a==='close'){UI.close=true}
  else if(a==='cancelClose'){UI.close=false}
- else if(a==='doClose'){if(!S.devices.some(x=>x.s)&&S.hist.length){const p=S.hist.reduce((q,x)=>q+(x.time??x.tot),0),o=S.hist.reduce((q,x)=>q+(x.ord??0),0);S.days.push({at:t,n:S.hist.length,play:p,ord:o,oc:S.hist.reduce((q,x)=>q+(x.oc||0),0),tot:p+o});S.hist=[];save()}UI.close=false}
+ else if(a==='doClose'){if(!S.devices.some(x=>x.s)&&S.hist.length){const dayId='d'+t.toString(36)+'_'+uid();const p=S.hist.reduce((q,x)=>q+(x.time??x.tot),0),o=S.hist.reduce((q,x)=>q+(x.ord??0),0);S.days.push({id:dayId,at:t,n:S.hist.length,play:p,ord:o,oc:S.hist.reduce((q,x)=>q+(x.oc||0),0),tot:p+o});S.hist=[];save()}UI.close=false}
  else if(!d)return;
  else if(a==='panel'){UI.panel=UI.panel===id?null:id;UI.del=null}
  else if(a==='del'){if(UI.del===id){S.devices=S.devices.filter(x=>x.id!==id);UI.del=null;save()}else UI.del=id}
- else if(a==='start'){unlock();const m=+$('m-'+id).value;d.s={start:t,mode:m,rate:m===4?d.d4:m===3?d.d3:d.d2,fixed:$('k-'+id).value==='fixed',booked:Math.max(1,+$('x-'+id).value||60)*60000,orders:[],alerted:false};UI.panel=null;save()}
- else if(a==='addo'){const p=+$('op-'+id).value;if(p>0){d.s.orders.push({c:+$('oc-'+id).value||0,q:Math.max(1,+$('q-'+id).value||1),n:$('on-'+id).value.trim()||'طلب',p});save()}}
- else if(a==='rmo'){d.s.orders.splice(+b.dataset.i,1);save()}
- else if(a==='pick'){const it=S.items.find(x=>x.id===b.dataset.k);if(it&&d.s){d.s.orders.push({n:it.name,p:it.price,c:it.cost||0,q:Math.max(1,+$('q-'+id).value||1)});save()}}
- else if(a==='ext'){d.s.booked+=1800000;d.s.alerted=false;d.s.warned=false;save()}
+ else if(a==='start'){if(d.s){UI.panel=null;render();return}unlock();const m=+$('m-'+id).value;d.s={start:t,mode:m,rate:m===4?d.d4:m===3?d.d3:d.d2,fixed:$('k-'+id).value==='fixed',booked:Math.max(1,+$('x-'+id).value||60)*60000,orders:[]};UI.panel=null;save()}
+ else if(a==='addo'){if(!d.s)return;const p=+$('op-'+id).value;if(p>0){d.s.orders.push({id:uid(),c:+$('oc-'+id).value||0,q:Math.max(1,+$('q-'+id).value||1),n:$('on-'+id).value.trim()||'طلب',p});save()}}
+ else if(a==='rmo'){if(!d.s)return;d.s.orders.splice(+b.dataset.i,1);save()}
+ else if(a==='pick'){const it=S.items.find(x=>x.id===b.dataset.k);if(it&&d.s){d.s.orders.push({id:uid(),n:it.name,p:it.price,c:it.cost||0,q:Math.max(1,+$('q-'+id).value||1)});save()}}
+ else if(a==='ext'){if(!d.s)return;d.s.booked+=1800000;save()}
  else if(a==='end'){UI.end=id;UI.endAt=t}
  else if(a==='cancelEnd'){UI.end=null}
- else if(a==='confirm'){const s=d.s,at=UI.endAt;S.hist.push({t:at,dev:d.name,mode:s.mode,ms:billedMs(s,at),time:timeCost(s,at),ord:ordSum(s),oc:ordCost(s),tot:totalOf(s,at)});d.s=null;UI.end=null;save()}
+ else if(a==='confirm'){const s=d.s,at=UI.endAt;if(!s){UI.end=null;render();return}S.hist.push({id:'h'+s.start.toString(36)+'_'+d.id,t:at,dev:d.name,mode:s.mode,ms:billedMs(s,at),time:timeCost(s,at),ord:ordSum(s),oc:ordCost(s),tot:totalOf(s,at)});d.s=null;UI.end=null;save()}
  render();
 });
 document.addEventListener('change',e=>{if(e.target.id==='wm'){S.warn=Math.max(1,+e.target.value||5);save()}if(e.target.id==='mo'){UI.month=e.target.value;render()}if(e.target.id==='tp'){const f=e.target.value==='PS5';$('r3l').hidden=$('r3').hidden=!f}});
 document.addEventListener('change',e=>{if(e.target.dataset.it){const it=S.items.find(x=>x.id===e.target.dataset.id);if(it){it[e.target.dataset.it]=+e.target.value||0;save()}}});
 document.addEventListener('change',e=>{const k=e.target.dataset.rate;if(!k)return;const d=S.devices.find(x=>x.id===e.target.dataset.id);if(d){d[k]=+e.target.value||0;save()}});
+const FIRED={};let seeded=false;
 function tick(){
- const t=Date.now();let fire=false;
+ if(!ready)return;
+ const t=NOW();let fire=false;
  S.devices.forEach(d=>{const s=d.s;if(!s)return;const left=s.fixed?s.booked-(t-s.start):t-s.start;
-  if(s.fixed){const wm=(S.warn||5)*60000;if(left<=wm&&!s.warned){s.warned=true;fire=true;save();if(left>0)UI.msgs.push('تنبيه: '+d.name+' باقي '+Math.ceil(left/60000)+' دقيقة على انتهاء الوقت')}if(left<=0&&!s.alerted){s.alerted=true;fire=true;save();UI.msgs.push('انتهى وقت '+d.name)}}
+  if(s.fixed){const wm=(S.warn||5)*60000,k=d.id+':'+s.start+':'+s.booked;
+   if(left<=wm&&!FIRED[k+'w']){FIRED[k+'w']=1;if(seeded){fire=true;if(left>0)UI.msgs.push('تنبيه: '+d.name+' باقي '+Math.ceil(left/60000)+' دقيقة على انتهاء الوقت')}}
+   if(left<=0&&!FIRED[k+'a']){FIRED[k+'a']=1;if(seeded){fire=true;UI.msgs.push('انتهى وقت '+d.name)}}}
   const x=document.querySelector(`[data-t="${d.id}"]`);
   if(x){x.textContent=hms(Math.max(0,left));x.classList.toggle('late',s.fixed&&left<=0);x.classList.toggle('soon',s.fixed&&left>0&&left<=(S.warn||5)*60000)}
   const c=document.querySelector(`[data-m="tc-${d.id}"]`);if(c)c.textContent=timeCost(s,t);
@@ -163,10 +179,90 @@ function tick(){
  });
  if(fire){beep();render()}
 }
+function seedNow(){seeded=false;tick();seeded=true}
+
+// ================= المزامنة المباشرة (Firebase Realtime Database) =================
+let ready=!ON,R={},last={},outbox={},inflight={},sending=false,gotRoot=false,pendingRender=false,es=null,vt=0;
+const ent=o=>Object.entries(o&&typeof o==='object'?o:{}).filter(e=>e[1]&&typeof e[1]==='object').sort((a,b)=>a[0]<b[0]?-1:1);
+function flat(S){
+ const f={'meta/init':true,warn:S.warn||5};
+ if(S.auth)f.auth={user:S.auth.user,hash:S.auth.hash};
+ S.devices.forEach(d=>{
+  f['devices/'+d.id]={name:d.name,type:d.type,d2:d.d2||0,d3:d.d3||0,d4:d.d4||0};
+  if(d.s){const s=d.s;f['sess/'+d.id]={start:s.start,mode:s.mode,rate:s.rate,fixed:!!s.fixed,booked:s.booked};
+   s.orders.forEach(o=>{f['ord/'+d.id+'/'+o.id]={n:o.n,p:o.p,c:o.c||0,q:o.q||1}})}});
+ S.items.forEach(x=>{f['items/'+x.id]={name:x.name,price:x.price,cost:x.cost||0}});
+ S.hist.forEach(x=>{const {id,...r}=x;f['hist/'+id]=r});
+ S.days.forEach(x=>{const {id,...r}=x;f['days/'+id]=r});
+ S.exp.forEach(x=>{f['exp/'+x.id]={t:x.t,name:x.name,amt:x.amt}});
+ return f}
+function fromTree(V){
+ const o={devices:[],hist:[],days:[],exp:[],items:[],warn:+V.warn||5,auth:null};
+ let lg=false;try{lg=localStorage.getItem(KEY+'_on')==='1'}catch(e){}
+ if(V.auth&&V.auth.user)o.auth={user:V.auth.user,hash:V.auth.hash,on:lg};
+ ent(V.devices).forEach(([id,v])=>{const d={id,name:v.name,type:v.type,d2:v.d2||0,d3:v.d3||0,d4:v.d4||0,s:null};
+  const ss=(V.sess||{})[id];
+  if(ss&&typeof ss==='object')d.s={...ss,orders:ent((V.ord||{})[id]).map(([oid,x])=>({...x,id:oid}))};
+  o.devices.push(d)});
+ ent(V.items).forEach(([id,v])=>o.items.push({id,...v}));
+ ent(V.hist).forEach(([id,v])=>o.hist.push({id,...v}));
+ ent(V.days).forEach(([id,v])=>o.days.push({id,...v}));
+ ent(V.exp).forEach(([id,v])=>o.exp.push({id,...v}));
+ o.hist.sort((a,b)=>a.t-b.t);o.days.sort((a,b)=>a.at-b.at);o.exp.sort((a,b)=>a.t-b.t);
+ return o}
+function setP(t,path,v){const p=path.split('/').filter(Boolean);if(!p.length)return;let o=t;
+ for(let i=0;i<p.length-1;i++){if(o[p[i]]==null||typeof o[p[i]]!=='object')o[p[i]]={};o=o[p[i]]}
+ if(v===null||v===undefined)delete o[p[p.length-1]];else o[p[p.length-1]]=v}
+const strs=f=>{const r={};for(const k in f)r[k]=JSON.stringify(f[k]);return r};
+function setSt(k){const e=$('st');if(!e)return;e.className='tag '+(k==='live'?'on':k==='off'?'off':'');e.textContent=k==='live'?'متصل مباشر':k==='off'?'مفيش اتصال':'داتا الجهاز بس'}
+function typing(){const a=document.activeElement;return a&&$('app').contains(a)&&/^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)}
+function applyView(){
+ const V=JSON.parse(JSON.stringify(R));
+ [inflight,outbox].forEach(m=>{for(const k in m)setP(V,k,m[k])});
+ S=fromTree(V);last=strs(flat(S));cache();
+ if(!seeded)seedNow();
+ if(typing())pendingRender=true;else render();
+}
+const sched=()=>{clearTimeout(vt);vt=setTimeout(applyView,30)};
+function push(){
+ if(!ON||!ready)return;
+ const cur=flat(S);
+ for(const k in cur){const j=JSON.stringify(cur[k]);if(last[k]!==j){outbox[k]=cur[k];last[k]=j}}
+ for(const k in last)if(!(k in cur)){outbox[k]=null;delete last[k]}
+ flush()}
+async function flush(){
+ if(sending||!Object.keys(outbox).length)return;
+ sending=true;inflight=outbox;outbox={};let ok=false;
+ try{const r=await fetch(BASE+'.json',{method:'PATCH',body:JSON.stringify(inflight)});if(!r.ok)throw 0;ok=true}
+ catch(e){for(const k in inflight)if(!(k in outbox))outbox[k]=inflight[k];setSt('off');setTimeout(flush,3000)}
+ inflight={};sending=false;
+ if(ok&&Object.keys(outbox).length)flush()}
+async function syncClock(){try{const a=Date.now(),r=await fetch(BASE+'/meta/clock.json',{method:'PUT',body:JSON.stringify({'.sv':'timestamp'})}),v=await r.json(),b=Date.now();if(typeof v==='number')OFF=v-(a+b)/2}catch(e){}}
+function connect(){
+ if(es)es.close();
+ es=new EventSource(BASE+'.json');
+ es.onopen=()=>{setSt('live');syncClock();flush()};
+ es.onerror=()=>setSt('off');
+ es.addEventListener('put',e=>{const m=JSON.parse(e.data);
+  if(m.path==='/'){R=m.data&&typeof m.data==='object'?m.data:{};
+   if(!gotRoot){gotRoot=true;if(!(R.meta&&R.meta.init)){last={};ready=true;push()}else ready=true}}
+  else setP(R,m.path,m.data);
+  sched()});
+ es.addEventListener('patch',e=>{const m=JSON.parse(e.data);for(const k in m.data)setP(R,m.path+'/'+k,m.data[k]);sched()});
+ es.addEventListener('auth_revoked',()=>setSt('off'));
+ es.addEventListener('cancel',()=>setSt('off'));
+}
+document.addEventListener('focusout',()=>setTimeout(()=>{if(pendingRender&&!typing()){pendingRender=false;render()}},0));
+window.addEventListener('online',()=>{flush();if(ON)connect()});
+if(ON){
+ setSt('');const sp=$('st');if(sp){sp.textContent='جاري الاتصال...'}
+ connect();
+ setTimeout(()=>{if(!ready){ready=true;last=strs(flat(S));seedNow();setSt('off');render()}},5000);
+}else{setSt('local');seedNow()}
 render();
 setInterval(tick,1000);
-document.addEventListener('visibilitychange',()=>{if(document.hidden)save();else tick()});
-window.addEventListener('pagehide',save);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)cache();else{tick();if(ON&&es&&es.readyState===2)connect()}});
+window.addEventListener('pagehide',cache);
 document.addEventListener('keydown',e=>{if(e.key!=='Enter')return;const i=e.target.id||'';if(i==='lp'){doLogin();return}const m=i.match(/^(on|op|x)-(.+)$/);if(m){const b=document.querySelector(`[data-a="${m[1]==='x'?'start':'addo'}"][data-id="${m[2]}"]`);if(b)b.click()}});
 </script>
 </body>
